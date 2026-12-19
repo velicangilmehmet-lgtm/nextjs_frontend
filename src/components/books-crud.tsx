@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { signOut, useSession } from "next-auth/react";
 import {
+  UnauthorizedError,
   createBook,
   deleteBook,
   listBooks,
@@ -12,6 +14,9 @@ import {
 const emptyForm = { bookname: "", bookdescription: "" };
 
 export default function BooksCrud() {
+  const { data: session, status } = useSession();
+  const token = session?.accessToken ?? null;
+
   const [books, setBooks] = useState<Book[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -21,47 +26,70 @@ export default function BooksCrud() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
-  const loadBooks = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setBooks(await listBooks());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load books");
-    } finally {
-      setLoading(false);
+  const handleError = useCallback((err: unknown, fallback: string) => {
+    if (err instanceof UnauthorizedError) {
+      void signOut({ redirectTo: "/login" });
+      return;
     }
+    setError(err instanceof Error ? err.message : fallback);
   }, []);
 
   useEffect(() => {
+    if (status === "unauthenticated") {
+      void signOut({ redirectTo: "/login" });
+    }
+  }, [status]);
+
+  useEffect(() => {
+    if (!token) {
+      return;
+    }
+
     let cancelled = false;
-    listBooks()
+    listBooks(token)
       .then((data) => {
         if (!cancelled) setBooks(data);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load books");
-        }
+        if (!cancelled) handleError(err, "Failed to load books");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [token, handleError]);
+
+  async function loadBooks() {
+    if (!token) {
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      setBooks(await listBooks(token));
+    } catch (err) {
+      handleError(err, "Failed to load books");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!token) {
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       if (editingId === null) {
-        const created = await createBook(form);
+        const created = await createBook(form, token);
         setBooks((prev) => [...prev, created]);
       } else {
-        const updated = await updateBook(editingId, form);
+        const updated = await updateBook(editingId, form, token);
         setBooks((prev) =>
           prev.map((book) => (book.id === updated.id ? updated : book)),
         );
@@ -69,7 +97,7 @@ export default function BooksCrud() {
       setForm(emptyForm);
       setEditingId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save book");
+      handleError(err, "Failed to save book");
     } finally {
       setSubmitting(false);
     }
@@ -91,16 +119,19 @@ export default function BooksCrud() {
   }
 
   async function handleDelete(id: number) {
+    if (!token) {
+      return;
+    }
     setDeletingId(id);
     setError(null);
     try {
-      await deleteBook(id);
+      await deleteBook(id, token);
       setBooks((prev) => prev.filter((book) => book.id !== id));
       if (editingId === id) {
         cancelEdit();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete book");
+      handleError(err, "Failed to delete book");
     } finally {
       setDeletingId(null);
       setConfirmDeleteId(null);
@@ -109,13 +140,27 @@ export default function BooksCrud() {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-      <header className="mb-8">
-        <h1 className="text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-          Books
-        </h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Create, read, update and delete books stored in the NestJS backend.
-        </p>
+      <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+            Books
+          </h1>
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Create, read, update and delete books stored in the NestJS backend.
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-zinc-600 dark:text-zinc-400">
+            {session?.user?.username || session?.user?.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => void signOut({ redirectTo: "/login" })}
+            className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            Sign out
+          </button>
+        </div>
       </header>
 
       <section className="mb-8 rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">

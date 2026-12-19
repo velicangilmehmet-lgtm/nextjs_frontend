@@ -9,16 +9,33 @@ export type BookInput = {
   bookdescription: string;
 };
 
+export class UnauthorizedError extends Error {
+  constructor(message = "Your session has expired. Please sign in again.") {
+    super(message);
+    this.name = "UnauthorizedError";
+  }
+}
+
 const API_URL = "/api/books";
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  token: string,
+  init?: RequestInit,
+): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
       ...init?.headers,
     },
+    cache: "no-store",
   });
+
+  if (response.status === 401) {
+    throw new UnauthorizedError();
+  }
 
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;
@@ -52,28 +69,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export function listBooks(): Promise<Book[]> {
-  return request<Book[]>("", { cache: "no-store" });
+export function listBooks(token: string): Promise<Book[]> {
+  return request<Book[]>("", token);
 }
 
-export function getBook(id: number): Promise<Book> {
-  return request<Book>(`/${id}`, { cache: "no-store" });
+export function getBook(id: number, token: string): Promise<Book> {
+  return request<Book>(`/${id}`, token);
 }
 
-export function createBook(input: BookInput): Promise<Book> {
-  return request<Book>("", {
+export function createBook(input: BookInput, token: string): Promise<Book> {
+  return request<Book>("", token, {
     method: "POST",
     body: JSON.stringify(input),
   });
 }
 
-export function updateBook(id: number, input: Partial<BookInput>): Promise<Book> {
-  return request<Book>(`/${id}`, {
+export function updateBook(
+  id: number,
+  input: Partial<BookInput>,
+  token: string,
+): Promise<Book> {
+  return request<Book>(`/${id}`, token, {
     method: "PATCH",
     body: JSON.stringify(input),
   });
 }
 
-export function deleteBook(id: number): Promise<void> {
-  return request<void>(`/${id}`, { method: "DELETE" });
+export function deleteBook(id: number, token: string): Promise<void> {
+  return request<void>(`/${id}`, token, { method: "DELETE" });
 }
